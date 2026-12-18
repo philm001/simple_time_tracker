@@ -1,0 +1,32 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Simple Tracker (Windows, debug)",
+      "type": "dart",
+      "request": "launch",
+      "program": "lib/main.dart",
+      "cwd": "${workspaceFolder}/simple_tracker",
+      "deviceId": "windows",
+      "flutterMode": "debug"
+    },
+    {
+      "name": "Simple Tracker (Windows, profile)",
+      "type": "dart",
+      "request": "launch",
+      "program": "lib/main.dart",
+      "cwd": "${workspaceFolder}/simple_tracker",
+      "deviceId": "windows",
+      "flutterMode": "profile"
+    },
+    {
+      "name": "Simple Tracker (Windows, release)",
+      "type": "dart",
+      "request": "launch",
+      "program": "lib/main.dart",
+      "cwd": "${workspaceFolder}/simple_tracker",
+      "deviceId": "windows",
+      "flutterMode": "release"
+    }
+  ]
+}

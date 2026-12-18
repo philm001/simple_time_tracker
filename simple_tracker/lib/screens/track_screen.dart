@@ -1,0 +1,594 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
+
+import '../app_state.dart';
+import '../calendar_section.dart';
+import '../csv_exporter.dart';
+import '../theme.dart';
+import '../widgets.dart';
+
+class TrackScreen extends StatefulWidget {
+  const TrackScreen({super.key, required this.state});
+
+  final AppState state;
+
+  @override
+  State<TrackScreen> createState() => _TrackScreenState();
+}
+
+class _TrackScreenState extends State<TrackScreen> {
+  final _noteController = TextEditingController();
+  Timer? _ticker;
+
+  AppState get state => widget.state;
+
+  @override
+  void initState() {
+    super.initState();
+    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (state.running != null && mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _ticker?.cancel();
+    _noteController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _toggle() async {
+    final session = state.running;
+    if (session == null) {
+      state.start();
+      return;
+    }
+    if (state.confirmStop) {
+      final name = state.projectById(session.projectId)?.name ?? 'Unknown project';
+      final elapsed = DateTime.now().difference(session.start);
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          icon: Icon(Icons.stop_circle_outlined,
+              size: 36, color: Theme.of(context).colorScheme.error),
+          title: const Text('Stop this session?'),
+          content: Text(
+              '$name · ${formatDuration(elapsed)} will be added to today\'s total.'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Keep tracking'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                  backgroundColor: Theme.of(context).colorScheme.error),
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Stop'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+    }
+    state.stop(note: _noteController.text);
+    _noteController.clear();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: state,
+      builder: (context, _) {
+        final now = DateTime.now();
+        final scheme = Theme.of(context).colorScheme;
+        final session = state.running;
+        final isRunning = session != null;
+        final byProject = state.todayByProject(now);
+        final total = byProject.values.fold(Duration.zero, (a, b) => a + b);
+        final notes = state.todayNotesFor(state.selectedProjectId, now);
+        final selected = state.projectById(state.selectedProjectId);
+
+        return PageFrame(
+          title: 'Today',
+          subtitle: DateFormat('EEEE, MMMM d').format(now),
+          children: [
+            FadeSlideIn(
+              child: Column(
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      _RecordButton(
+                        running: isRunning,
+                        onPressed: selected == null ? null : _toggle,
+                      ),
+                      Flexible(
+                        child: _Stopwatch(
+                          elapsed: isRunning
+                              ? now.difference(session.start)
+                              : Duration.zero,
+                          active: isRunning,
+                          blink: now.second.isEven,
+                        ),
+                      ),
+                    ],
+                  ),
+                  Text(
+                    isRunning ? 'Tap to stop and save' : 'Tap to start',
+                    style: Theme.of(context)
+                        .textTheme
+                        .labelLarge
+                        ?.copyWith(color: scheme.onSurfaceVariant),
+                  ),
+                ],
+              ),
+            ),
+            const SectionLabel('Session', icon: Icons.work_outline),
+            FadeSlideIn(
+              index: 1,
+              child: Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Column(
+                    children: [
+                      if (state.projects.isEmpty)
+                        Row(
+                          children: [
+                            Icon(Icons.info_outline, color: scheme.primary),
+                            const SizedBox(width: 12),
+                            const Expanded(
+                              child: Text(
+                                  'Add a project in the Projects tab to start tracking.'),
+                            ),
+                          ],
+                        )
+                      else
+                        DropdownButtonFormField<String>(
+                          key: ValueKey('${state.selectedProjectId}-$isRunning'),
+                          initialValue: state.selectedProjectId,
+                          isExpanded: true,
+                          borderRadius: BorderRadius.circular(16),
+                          decoration: const InputDecoration(
+                            labelText: 'Project',
+                            prefixIcon: Icon(Icons.folder_outlined),
+                          ),
+                          items: [
+                            for (final p in state.projects)
+                              DropdownMenuItem(
+                                value: p.id,
+                                child: Row(
+                                  children: [
+                                    CircleAvatar(
+                                        radius: 6,
+                                        backgroundColor: projectColor(p.name)),
+                                    const SizedBox(width: 12),
+                                    Flexible(
+                                      child: Text(p.name,
+                                          overflow: TextOverflow.ellipsis),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                          ],
+                          onChanged: isRunning ? null : state.selectProject,
+                        ),
+                      const SizedBox(height: 16),
+                      TextField(
+                        controller: _noteController,
+                        decoration: const InputDecoration(
+                          labelText: 'Notes (optional)',
+                          helperText: 'Saved with a timestamp when you stop',
+                          prefixIcon: Icon(Icons.edit_note),
+                        ),
+                        minLines: 1,
+                        maxLines: 4,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 20),
+            FadeSlideIn(
+              index: 2,
+              child: _TotalCard(total: total),
+            ),
+            if (byProject.isNotEmpty) ...[
+              const SectionLabel('Today by project', icon: Icons.pie_chart_outline),
+              FadeSlideIn(
+                index: 3,
+                child: Card(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Column(
+                      children: [
+                        for (final e in byProject.entries)
+                          _ProjectRow(
+                            name: e.key,
+                            duration: e.value,
+                            share: total.inMilliseconds == 0
+                                ? 0
+                                : e.value.inMilliseconds / total.inMilliseconds,
+                            hoursText: state.rounding.formatHours(e.value),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+            if (notes.isNotEmpty) ...[
+              SectionLabel('Notes · ${selected?.name ?? ''}', icon: Icons.sticky_note_2_outlined),
+              FadeSlideIn(
+                index: 4,
+                child: Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        for (final n in notes)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 6),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 8, vertical: 4),
+                                  decoration: BoxDecoration(
+                                    color: scheme.primaryContainer,
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Text(
+                                    DateFormat('HH:mm').format(n.timestamp),
+                                    style: TextStyle(
+                                      color: scheme.onPrimaryContainer,
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(child: Text(n.text)),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+            const SectionLabel('Calendar', icon: Icons.calendar_month_outlined),
+            FadeSlideIn(
+              key: const ValueKey('calendar'),
+              index: 5,
+              child: CalendarSection(state: state, now: now),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _TotalCard extends StatelessWidget {
+  const _TotalCard({required this.total});
+
+  final Duration total;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final fg = scheme.onPrimary;
+    return Container(
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(28),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [scheme.primary, scheme.tertiary],
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: scheme.primary.withValues(alpha: 0.35),
+            blurRadius: 28,
+            offset: const Offset(0, 12),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.schedule, size: 18, color: fg.withValues(alpha: 0.85)),
+              const SizedBox(width: 8),
+              Text(
+                "Today's total",
+                style: Theme.of(context)
+                    .textTheme
+                    .labelLarge
+                    ?.copyWith(color: fg.withValues(alpha: 0.85)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              formatDuration(total),
+              style: Theme.of(context).textTheme.displayLarge?.copyWith(
+                color: fg,
+                fontWeight: FontWeight.w300,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Stopwatch extends StatelessWidget {
+  const _Stopwatch({
+    required this.elapsed,
+    required this.active,
+    required this.blink,
+  });
+
+  final Duration elapsed;
+  final bool active;
+  final bool blink;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(left: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AnimatedOpacity(
+                opacity: active ? (blink ? 1 : 0.25) : 0.3,
+                duration: const Duration(milliseconds: 500),
+                child: CircleAvatar(
+                  radius: 4,
+                  backgroundColor:
+                      active ? scheme.error : scheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                'SESSION',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 1.1,
+                ),
+              ),
+            ],
+          ),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              formatDuration(elapsed),
+              style: theme.textTheme.headlineMedium?.copyWith(
+                fontWeight: FontWeight.w600,
+                color: active ? null : scheme.onSurfaceVariant,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ProjectRow extends StatelessWidget {
+  const _ProjectRow({
+    required this.name,
+    required this.duration,
+    required this.share,
+    required this.hoursText,
+  });
+
+  final String name;
+  final Duration duration;
+  final double share;
+  final String hoursText;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final color = projectColor(name);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      child: Row(
+        children: [
+          ProjectAvatar(name: name, color: color),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(name,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleMedium
+                        ?.copyWith(fontWeight: FontWeight.w600)),
+                const SizedBox(height: 8),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
+                  child: TweenAnimationBuilder<double>(
+                    tween: Tween(end: share),
+                    duration: const Duration(milliseconds: 500),
+                    curve: Curves.easeOutCubic,
+                    builder: (context, v, _) => LinearProgressIndicator(
+                      value: v,
+                      minHeight: 6,
+                      color: color,
+                      backgroundColor: color.withValues(alpha: 0.15),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 14),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text(
+                formatDuration(duration),
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+              Text(
+                '$hoursText h',
+                style: theme.textTheme.bodySmall
+                    ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RecordButton extends StatefulWidget {
+  const _RecordButton({required this.running, required this.onPressed});
+
+  final bool running;
+  final VoidCallback? onPressed;
+
+  @override
+  State<_RecordButton> createState() => _RecordButtonState();
+}
+
+class _RecordButtonState extends State<_RecordButton>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _pulse = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1800),
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.running) _pulse.repeat();
+  }
+
+  @override
+  void didUpdateWidget(_RecordButton old) {
+    super.didUpdateWidget(old);
+    if (widget.running && !_pulse.isAnimating) {
+      _pulse.repeat();
+    } else if (!widget.running && _pulse.isAnimating) {
+      _pulse.stop();
+      _pulse.value = 0;
+    }
+  }
+
+  @override
+  void dispose() {
+    _pulse.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final enabled = widget.onPressed != null;
+    final running = widget.running;
+    final color = !enabled
+        ? scheme.surfaceContainerHighest
+        : running
+            ? scheme.error
+            : scheme.primary;
+    final fg = !enabled
+        ? scheme.onSurface.withValues(alpha: 0.38)
+        : running
+            ? scheme.onError
+            : scheme.onPrimary;
+
+    return Semantics(
+      button: true,
+      label: running ? 'Stop timer' : 'Start timer',
+      child: SizedBox(
+        width: 150,
+        height: 150,
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            if (running)
+              AnimatedBuilder(
+                animation: _pulse,
+                builder: (context, _) {
+                  final t = _pulse.value;
+                  return Container(
+                    width: 96 + 54 * t,
+                    height: 96 + 54 * t,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: scheme.error.withValues(alpha: 0.28 * (1 - t)),
+                    ),
+                  );
+                },
+              ),
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 300),
+              curve: Curves.easeOut,
+              width: 96,
+              height: 96,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: color,
+                boxShadow: enabled
+                    ? [
+                        BoxShadow(
+                          color: color.withValues(alpha: 0.45),
+                          blurRadius: 24,
+                          offset: const Offset(0, 10),
+                        ),
+                      ]
+                    : null,
+              ),
+              child: Material(
+                type: MaterialType.transparency,
+                child: InkWell(
+                  customBorder: const CircleBorder(),
+                  onTap: widget.onPressed,
+                  child: Center(
+                    child: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 200),
+                      child: Icon(
+                        running ? Icons.stop_rounded : Icons.play_arrow_rounded,
+                        key: ValueKey(running),
+                        size: 52,
+                        color: fg,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
