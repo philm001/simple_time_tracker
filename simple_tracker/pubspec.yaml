@@ -40,6 +40,9 @@ dependencies:
   file_selector: ^1.1.0
   intl: ^0.20.3
   flutter_email_sender: ^11.2.0
+  adaptive_platform_ui: ^1.1.0
+  material_ui: ^1.14.0
+  cupertino_ui: ^1.1.8
 
 dev_dependencies:
   flutter_test:

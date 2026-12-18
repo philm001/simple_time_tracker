@@ -1,13 +1,15 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:adaptive_platform_ui/adaptive_platform_ui.dart';
 import 'package:file_selector/file_selector.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_email_sender/flutter_email_sender.dart';
 import 'package:intl/intl.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../adaptive.dart';
 import '../app_state.dart';
 import '../csv_exporter.dart';
 import '../models.dart';
@@ -22,7 +24,6 @@ class SettingsScreen extends StatelessWidget {
       Platform.isWindows || Platform.isLinux || Platform.isMacOS;
 
   Future<void> _export(BuildContext context) async {
-    final messenger = ScaffoldMessenger.of(context);
     final box = context.findRenderObject() as RenderBox?;
     final origin = box == null ? null : box.localToGlobal(Offset.zero) & box.size;
     final csv = buildCsv(state.allEntries, state.rounding,
@@ -39,7 +40,10 @@ class SettingsScreen extends StatelessWidget {
         );
         if (location == null) return;
         await File(location.path).writeAsString(csv);
-        messenger.showSnackBar(SnackBar(content: Text('Saved to ${location.path}')));
+        if (context.mounted) {
+          showMessage(context, 'Saved to ${location.path}',
+              type: AdaptiveSnackBarType.success);
+        }
         return;
       }
       try {
@@ -60,7 +64,9 @@ class SettingsScreen extends StatelessWidget {
         await _shareFile(csv, fileName, origin);
       }
     } catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text('Share failed: $e')));
+      if (context.mounted) {
+        showMessage(context, 'Share failed: $e', type: AdaptiveSnackBarType.error);
+      }
     }
   }
 
@@ -77,33 +83,18 @@ class SettingsScreen extends StatelessWidget {
   }
 
   Future<void> _confirmDelete(BuildContext context) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        icon: Icon(Icons.warning_amber_rounded,
-            size: 36, color: Theme.of(context).colorScheme.error),
-        title: const Text('Delete all time entries?'),
-        content: const Text(
-            'This permanently removes all recorded time and notes, including any running timer. Projects are kept. This cannot be undone.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-                backgroundColor: Theme.of(context).colorScheme.error),
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
+    final confirmed = await showConfirmDialog(
+      context,
+      title: 'Delete all time entries?',
+      message:
+          'This permanently removes all recorded time and notes, including any running timer. Projects are kept. This cannot be undone.',
+      confirmLabel: 'Delete',
     );
-    if (confirmed != true) return;
+    if (!confirmed) return;
     await state.deleteAllEntries();
     if (context.mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('All time entries deleted')));
+      showMessage(context, 'All time entries deleted',
+          type: AdaptiveSnackBarType.success);
     }
   }
 
@@ -123,26 +114,14 @@ class SettingsScreen extends StatelessWidget {
               children: [
                 Padding(
                   padding: const EdgeInsets.all(16),
-                  child: SizedBox(
-                    width: double.infinity,
-                    child: SegmentedButton<ThemeMode>(
-                      segments: const [
-                        ButtonSegment(
-                            value: ThemeMode.system,
-                            icon: Icon(Icons.brightness_auto),
-                            label: Text('System')),
-                        ButtonSegment(
-                            value: ThemeMode.light,
-                            icon: Icon(Icons.light_mode),
-                            label: Text('Light')),
-                        ButtonSegment(
-                            value: ThemeMode.dark,
-                            icon: Icon(Icons.dark_mode),
-                            label: Text('Dark')),
-                      ],
-                      selected: {state.themeMode},
-                      onSelectionChanged: (s) => state.setThemeMode(s.first),
-                    ),
+                  child: AdaptiveChoice<ThemeMode>(
+                    options: const {
+                      ThemeMode.system: 'System',
+                      ThemeMode.light: 'Light',
+                      ThemeMode.dark: 'Dark',
+                    },
+                    value: state.themeMode,
+                    onChanged: state.setThemeMode,
                   ),
                 ),
                 const Divider(height: 1),
@@ -154,22 +133,10 @@ class SettingsScreen extends StatelessWidget {
                       Text('Time format',
                           style: Theme.of(context).textTheme.titleSmall),
                       const SizedBox(height: 12),
-                      SizedBox(
-                        width: double.infinity,
-                        child: SegmentedButton<bool>(
-                          segments: const [
-                            ButtonSegment(
-                                value: false,
-                                icon: Icon(Icons.schedule),
-                                label: Text('12-hour')),
-                            ButtonSegment(
-                                value: true,
-                                icon: Icon(Icons.schedule),
-                                label: Text('24-hour')),
-                          ],
-                          selected: {state.use24Hour},
-                          onSelectionChanged: (s) => state.setUse24Hour(s.first),
-                        ),
+                      AdaptiveChoice<bool>(
+                        options: const {false: '12-hour', true: '24-hour'},
+                        value: state.use24Hour,
+                        onChanged: state.setUse24Hour,
                       ),
                     ],
                   ),
@@ -183,13 +150,18 @@ class SettingsScreen extends StatelessWidget {
               icon: Icons.timer_outlined,
               title: 'Timer',
               children: [
-                SwitchListTile(
-                  contentPadding:
-                      const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
+                AdaptiveListTile(
+                  backgroundColor: Colors.transparent,
+                  hideBottomDivider: true,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
                   title: const Text('Confirm before stopping'),
                   subtitle: const Text('Ask for confirmation when you tap Stop'),
-                  value: state.confirmStop,
-                  onChanged: state.setConfirmStop,
+                  trailing: AdaptiveSwitch(
+                    value: state.confirmStop,
+                    onChanged: state.setConfirmStop,
+                  ),
+                  onTap: () => state.setConfirmStop(!state.confirmStop),
                 ),
               ],
             ),
@@ -200,21 +172,26 @@ class SettingsScreen extends StatelessWidget {
               icon: Icons.timelapse,
               title: 'Time rounding',
               children: [
-                RadioGroup<RoundingMode>(
-                  groupValue: state.rounding,
-                  onChanged: (m) {
-                    if (m != null) state.setRounding(m);
-                  },
+                Padding(
+                  padding: const EdgeInsets.all(16),
                   child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      for (final mode in RoundingMode.values)
-                        RadioListTile<RoundingMode>(
-                          title: Text(mode.label),
-                          subtitle: mode == RoundingMode.nearestTenth
-                              ? const Text("Applied to each project's daily total")
-                              : null,
-                          value: mode,
-                        ),
+                      AdaptiveChoice<RoundingMode>(
+                        options: {
+                          for (final m in RoundingMode.values) m: m.label,
+                        },
+                        value: state.rounding,
+                        onChanged: state.setRounding,
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        "Rounding is applied to each project's daily total.",
+                        style: Theme.of(context)
+                            .textTheme
+                            .bodySmall
+                            ?.copyWith(color: scheme.onSurfaceVariant),
+                      ),
                     ],
                   ),
                 ),
@@ -228,9 +205,11 @@ class SettingsScreen extends StatelessWidget {
               title: 'Data',
               children: [
                 Builder(
-                  builder: (context) => ListTile(
-                    contentPadding:
-                        const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
+                  builder: (context) => AdaptiveListTile(
+                    backgroundColor: Colors.transparent,
+                    hideBottomDivider: true,
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
                     leading: Icon(
                         _isDesktop
                             ? Icons.file_download_outlined
@@ -278,14 +257,12 @@ class SettingsScreen extends StatelessWidget {
                     const SizedBox(height: 16),
                     SizedBox(
                       width: double.infinity,
-                      child: FilledButton.icon(
-                        style: FilledButton.styleFrom(
-                          backgroundColor: scheme.error,
-                          foregroundColor: scheme.onError,
-                        ),
+                      child: AdaptiveButton(
+                        color: scheme.error,
+                        textColor: scheme.onError,
+                        size: AdaptiveButtonSize.large,
                         onPressed: () => _confirmDelete(context),
-                        icon: const Icon(Icons.delete_forever),
-                        label: const Text('Delete all time entries'),
+                        label: 'Delete all time entries',
                       ),
                     ),
                   ],

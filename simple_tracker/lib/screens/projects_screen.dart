@@ -1,5 +1,7 @@
-import 'package:flutter/material.dart';
+import 'package:adaptive_platform_ui/adaptive_platform_ui.dart';
+import 'package:material_ui/material_ui.dart';
 
+import '../adaptive.dart';
 import '../app_state.dart';
 import '../theme.dart';
 import '../widgets.dart';
@@ -37,8 +39,10 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
 
   void _remove(String id) {
     if (!state.removeProject(id)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Stop the timer before deleting this project.')),
+      showMessage(
+        context,
+        'Stop the timer before deleting this project.',
+        type: AdaptiveSnackBarType.warning,
       );
     }
   }
@@ -55,30 +59,38 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
           Card(
             child: Padding(
               padding: const EdgeInsets.all(16),
-              child: Row(
+              child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _controller,
-                      textCapitalization: TextCapitalization.words,
-                      decoration: InputDecoration(
-                        labelText: 'New project',
-                        prefixIcon: const Icon(Icons.create_new_folder_outlined),
-                        errorText: _error,
+                  Row(
+                    children: [
+                      Expanded(
+                        child: AdaptiveTextField(
+                          controller: _controller,
+                          placeholder: 'New project',
+                          textCapitalization: TextCapitalization.words,
+                          textInputAction: TextInputAction.done,
+                          prefixIcon: const Icon(Icons.create_new_folder_outlined),
+                          decoration: const InputDecoration(
+                            labelText: 'New project',
+                            prefixIcon: Icon(Icons.create_new_folder_outlined),
+                          ),
+                          onSubmitted: (_) => _add(),
+                        ),
                       ),
-                      onSubmitted: (_) => _add(),
-                    ),
+                      const SizedBox(width: 12),
+                      AdaptiveButton(
+                        onPressed: _add,
+                        label: 'Add',
+                        size: AdaptiveButtonSize.large,
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 12),
-                  SizedBox(
-                    height: 56,
-                    child: FilledButton.icon(
-                      onPressed: _add,
-                      icon: const Icon(Icons.add),
-                      label: const Text('Add'),
+                  if (_error != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8, left: 4),
+                      child: Text(_error!, style: TextStyle(color: scheme.error)),
                     ),
-                  ),
                 ],
               ),
             ),
@@ -118,9 +130,12 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                 child: FadeSlideIn(
                   index: i.clamp(0, 6),
                   child: Card(
-                    child: ListTile(
-                      contentPadding:
-                          const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                    clipBehavior: Clip.antiAlias,
+                    child: AdaptiveListTile(
+                      backgroundColor: Colors.transparent,
+                      hideBottomDivider: true,
+                      padding:
+                          const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                       leading: ProjectAvatar(
                         name: state.projects[i].name,
                         color: projectColor(state.projects[i].name),
@@ -129,9 +144,11 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                         state.projects[i].name,
                         style: const TextStyle(fontWeight: FontWeight.w600),
                       ),
-                      trailing: IconButton(
-                        tooltip: 'Delete project',
-                        icon: Icon(Icons.delete_outline, color: scheme.error),
+                      trailing: AdaptiveButton.icon(
+                        icon: Icons.delete_outline,
+                        iconColor: scheme.error,
+                        style: AdaptiveButtonStyle.plain,
+                        size: AdaptiveButtonSize.small,
                         onPressed: () => _remove(state.projects[i].id),
                       ),
                     ),

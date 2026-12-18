@@ -1,8 +1,10 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:adaptive_platform_ui/adaptive_platform_ui.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart';
 
+import '../adaptive.dart';
 import '../app_state.dart';
 import '../calendar_section.dart';
 import '../csv_exporter.dart';
@@ -49,29 +51,16 @@ class _TrackScreenState extends State<TrackScreen> {
     if (state.confirmStop) {
       final name = state.projectById(session.projectId)?.name ?? 'Unknown project';
       final elapsed = DateTime.now().difference(session.start);
-      final confirmed = await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          icon: Icon(Icons.stop_circle_outlined,
-              size: 36, color: Theme.of(context).colorScheme.error),
-          title: const Text('Stop this session?'),
-          content: Text(
-              '$name · ${formatDuration(elapsed)} will be added to today\'s total.'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('Keep tracking'),
-            ),
-            FilledButton(
-              style: FilledButton.styleFrom(
-                  backgroundColor: Theme.of(context).colorScheme.error),
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('Stop'),
-            ),
-          ],
-        ),
+      final confirmed = await showConfirmDialog(
+        context,
+        title: 'Stop this session?',
+        message: '$name · ${formatDuration(elapsed)} will be added to today\'s total.',
+        confirmLabel: 'Stop',
+        cancelLabel: 'Keep tracking',
+        sfSymbol: 'stop.circle',
+        icon: Icons.stop_circle_outlined,
       );
-      if (confirmed != true || !mounted) return;
+      if (!confirmed || !mounted) return;
     }
     state.stop(note: _noteController.text);
     _noteController.clear();
@@ -144,6 +133,11 @@ class _TrackScreenState extends State<TrackScreen> {
                             ),
                           ],
                         )
+                      else if (PlatformInfo.isIOS)
+                        _IosProjectPicker(
+                          state: state,
+                          locked: isRunning,
+                        )
                       else
                         DropdownButtonFormField<String>(
                           key: ValueKey('${state.selectedProjectId}-$isRunning'),
@@ -175,15 +169,25 @@ class _TrackScreenState extends State<TrackScreen> {
                           onChanged: isRunning ? null : state.selectProject,
                         ),
                       const SizedBox(height: 16),
-                      TextField(
+                      AdaptiveTextField(
                         controller: _noteController,
-                        decoration: const InputDecoration(
-                          labelText: 'Notes (optional)',
-                          helperText: 'Saved with a timestamp when you stop',
-                          prefixIcon: Icon(Icons.edit_note),
-                        ),
+                        placeholder: 'Notes (optional)',
+                        prefixIcon: const Icon(Icons.edit_note),
                         minLines: 1,
                         maxLines: 4,
+                        decoration: const InputDecoration(
+                          labelText: 'Notes (optional)',
+                          prefixIcon: Icon(Icons.edit_note),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          'Saved with a timestamp when you stop',
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              color: scheme.onSurfaceVariant),
+                        ),
                       ),
                     ],
                   ),
@@ -238,6 +242,53 @@ class _TrackScreenState extends State<TrackScreen> {
           ],
         );
       },
+    );
+  }
+}
+
+class _IosProjectPicker extends StatelessWidget {
+  const _IosProjectPicker({required this.state, required this.locked});
+
+  final AppState state;
+  final bool locked;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final selected = state.projectById(state.selectedProjectId);
+    final field = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest.withValues(alpha: 0.6),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        children: [
+          CircleAvatar(
+            radius: 6,
+            backgroundColor: projectColor(selected?.name ?? ''),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(selected?.name ?? 'Select a project',
+                overflow: TextOverflow.ellipsis),
+          ),
+          if (!locked) Icon(Icons.unfold_more, color: scheme.onSurfaceVariant),
+        ],
+      ),
+    );
+    if (locked) return Opacity(opacity: 0.6, child: field);
+    return AdaptivePopupMenuButton.widget<String>(
+      items: [
+        for (final p in state.projects)
+          AdaptivePopupMenuItem<String>(
+            label: p.name,
+            value: p.id,
+            selected: p.id == state.selectedProjectId,
+          ),
+      ],
+      onSelected: (index, item) => state.selectProject(item.value),
+      child: field,
     );
   }
 }

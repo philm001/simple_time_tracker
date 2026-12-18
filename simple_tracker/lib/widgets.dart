@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Centered, width-constrained scrolling page with a large title.
 class PageFrame extends StatelessWidget {

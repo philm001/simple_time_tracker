@@ -1,6 +1,10 @@
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoThemeData;
+import 'package:material_ui/material_ui.dart';
 
 const _seed = Color(0xFF4F46E5);
+
+CupertinoThemeData buildCupertinoTheme(Brightness brightness) =>
+    CupertinoThemeData(brightness: brightness, primaryColor: _seed);
 
 ThemeData buildTheme(Brightness brightness) {
   final scheme = ColorScheme.fromSeed(seedColor: _seed, brightness: brightness);
