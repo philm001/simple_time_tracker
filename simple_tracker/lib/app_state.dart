@@ -24,6 +24,7 @@ class AppState extends ChangeNotifier {
   static const _kTheme = 'themeMode';
   static const _kRounding = 'rounding';
   static const _kConfirmStop = 'confirmStop';
+  static const _kUse24Hour = 'use24Hour';
 
   final List<Project> projects = [];
   final Map<String, TimeEntry> _entries = {};
@@ -32,6 +33,7 @@ class AppState extends ChangeNotifier {
   ThemeMode themeMode = ThemeMode.system;
   RoundingMode rounding = RoundingMode.none;
   bool confirmStop = true;
+  bool use24Hour = false;
 
   void _load() {
     final projectsJson = _prefs.getString(_kProjects);
@@ -64,6 +66,7 @@ class AppState extends ChangeNotifier {
       orElse: () => RoundingMode.none,
     );
     confirmStop = _prefs.getBool(_kConfirmStop) ?? true;
+    use24Hour = _prefs.getBool(_kUse24Hour) ?? false;
   }
 
   Future<void> _saveProjects() => _prefs.setString(
@@ -218,20 +221,21 @@ class AppState extends ChangeNotifier {
     return result;
   }
 
-  /// Total time per day-of-month for the given month, including the live session.
-  Map<int, Duration> monthTotals(DateTime month, DateTime now) {
+  /// Per-project totals for each day-of-month, including the live session.
+  Map<int, Map<String, Duration>> monthTotals(DateTime month, DateTime now) {
     final prefix = dateKey(DateTime(month.year, month.month)).substring(0, 7);
-    final result = <int, Duration>{};
-    void add(String date, Duration d) {
+    final result = <int, Map<String, Duration>>{};
+    void add(String date, String name, Duration d) {
       if (!date.startsWith(prefix)) return;
-      final day = int.parse(date.substring(8));
-      result[day] = (result[day] ?? Duration.zero) + d;
+      final day = result.putIfAbsent(int.parse(date.substring(8)), () => {});
+      day[name] = (day[name] ?? Duration.zero) + d;
     }
     for (final e in _entries.values) {
-      add(e.date, e.duration);
+      add(e.date, e.projectName, e.duration);
     }
+    final liveName = projectById(running?.projectId)?.name ?? 'Unknown project';
     for (final (d, dur) in _liveSegments(now)) {
-      add(dateKey(d), dur);
+      add(dateKey(d), liveName, dur);
     }
     return result;
   }
@@ -240,8 +244,17 @@ class AppState extends ChangeNotifier {
   Map<String, Duration> todayByProject(DateTime now) =>
       projectTotalsFor(now, now);
 
-  List<TimedNote> todayNotesFor(String? projectId, DateTime now) =>
-      _entries['${dateKey(now)}|$projectId']?.notes ?? const [];
+  /// Notes for a project on a day, oldest first.
+  List<TimedNote> notesFor(DateTime day, String projectName) {
+    final key = dateKey(day);
+    final notes = [
+      for (final e in _entries.values)
+        if (e.date == key && e.projectName == projectName) ...e.notes,
+    ]..sort((a, b) => a.timestamp.compareTo(b.timestamp));
+    return notes;
+  }
+
+  DateFormat get timeFormat => use24Hour ? DateFormat('HH:mm') : DateFormat('h:mm a');
 
   bool get hasEntries => _entries.isNotEmpty;
 
@@ -256,6 +269,12 @@ class AppState extends ChangeNotifier {
   void setRounding(RoundingMode mode) {
     rounding = mode;
     _prefs.setString(_kRounding, mode.name);
+    notifyListeners();
+  }
+
+  void setUse24Hour(bool value) {
+    use24Hour = value;
+    _prefs.setBool(_kUse24Hour, value);
     notifyListeners();
   }
 

@@ -1,7 +1,9 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_email_sender/flutter_email_sender.dart';
 import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -23,9 +25,10 @@ class SettingsScreen extends StatelessWidget {
     final messenger = ScaffoldMessenger.of(context);
     final box = context.findRenderObject() as RenderBox?;
     final origin = box == null ? null : box.localToGlobal(Offset.zero) & box.size;
-    final csv = buildCsv(state.allEntries, state.rounding);
-    final fileName =
-        'time_entries_${DateFormat('yyyyMMdd_HHmm').format(DateTime.now())}.csv';
+    final csv = buildCsv(state.allEntries, state.rounding,
+        use24Hour: state.use24Hour);
+    final now = DateTime.now();
+    final fileName = 'time_entries_${DateFormat('yyyyMMdd_HHmm').format(now)}.csv';
     try {
       if (_isDesktop) {
         final location = await getSaveLocation(
@@ -37,19 +40,40 @@ class SettingsScreen extends StatelessWidget {
         if (location == null) return;
         await File(location.path).writeAsString(csv);
         messenger.showSnackBar(SnackBar(content: Text('Saved to ${location.path}')));
-      } else {
-        final dir = await getTemporaryDirectory();
-        final file = File('${dir.path}${Platform.pathSeparator}$fileName');
-        await file.writeAsString(csv);
-        await SharePlus.instance.share(ShareParams(
-          files: [XFile(file.path, mimeType: 'text/csv')],
+        return;
+      }
+      try {
+        await FlutterEmailSender.send(Email(
           subject: 'Time entries',
-          sharePositionOrigin: origin,
+          body: 'Time entries exported ${DateFormat.yMMMd().format(now)}.',
+          attachments: [
+            EmailAttachment.data(
+              utf8.encode(csv),
+              fileName: fileName,
+              mimeType: 'text/csv',
+            ),
+          ],
         ));
+      } on FlutterEmailSenderNotAvailableException {
+        await _shareFile(csv, fileName, origin);
+      } on FlutterEmailSenderUnsupportedFeatureException {
+        await _shareFile(csv, fileName, origin);
       }
     } catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text('Export failed: $e')));
+      messenger.showSnackBar(SnackBar(content: Text('Share failed: $e')));
     }
+  }
+
+  /// Fallback when no mail composer with attachment support is available.
+  Future<void> _shareFile(String csv, String fileName, Rect? origin) async {
+    final dir = await getTemporaryDirectory();
+    final file = File('${dir.path}${Platform.pathSeparator}$fileName');
+    await file.writeAsString(csv);
+    await SharePlus.instance.share(ShareParams(
+      files: [XFile(file.path, mimeType: 'text/csv')],
+      subject: 'Time entries',
+      sharePositionOrigin: origin,
+    ));
   }
 
   Future<void> _confirmDelete(BuildContext context) async {
@@ -121,6 +145,35 @@ class SettingsScreen extends StatelessWidget {
                     ),
                   ),
                 ),
+                const Divider(height: 1),
+                Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Time format',
+                          style: Theme.of(context).textTheme.titleSmall),
+                      const SizedBox(height: 12),
+                      SizedBox(
+                        width: double.infinity,
+                        child: SegmentedButton<bool>(
+                          segments: const [
+                            ButtonSegment(
+                                value: false,
+                                icon: Icon(Icons.schedule),
+                                label: Text('12-hour')),
+                            ButtonSegment(
+                                value: true,
+                                icon: Icon(Icons.schedule),
+                                label: Text('24-hour')),
+                          ],
+                          selected: {state.use24Hour},
+                          onSelectionChanged: (s) => state.setUse24Hour(s.first),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ],
             ),
           ),
@@ -178,12 +231,15 @@ class SettingsScreen extends StatelessWidget {
                   builder: (context) => ListTile(
                     contentPadding:
                         const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
-                    leading: Icon(Icons.file_download_outlined,
+                    leading: Icon(
+                        _isDesktop
+                            ? Icons.file_download_outlined
+                            : Icons.share_outlined,
                         color: state.hasEntries ? scheme.primary : null),
-                    title: const Text('Export as CSV'),
+                    title: Text(_isDesktop ? 'Export as CSV' : 'Share'),
                     subtitle: Text(_isDesktop
                         ? 'Save a CSV file to your computer'
-                        : 'Share the CSV via email, messages, and more'),
+                        : 'Email the CSV from your default mail app'),
                     trailing: const Icon(Icons.chevron_right),
                     enabled: state.hasEntries,
                     onTap: () => _export(context),

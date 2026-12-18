@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import '../app_state.dart';
 import '../calendar_section.dart';
 import '../csv_exporter.dart';
+import '../models.dart';
 import '../theme.dart';
 import '../widgets.dart';
 
@@ -87,7 +88,6 @@ class _TrackScreenState extends State<TrackScreen> {
         final isRunning = session != null;
         final byProject = state.todayByProject(now);
         final total = byProject.values.fold(Duration.zero, (a, b) => a + b);
-        final notes = state.todayNotesFor(state.selectedProjectId, now);
         final selected = state.projectById(state.selectedProjectId);
 
         return PageFrame(
@@ -193,7 +193,14 @@ class _TrackScreenState extends State<TrackScreen> {
             const SizedBox(height: 20),
             FadeSlideIn(
               index: 2,
-              child: _TotalCard(total: total),
+              child: _TotalCard(
+                total: total,
+                roundedHours: state.rounding == RoundingMode.none
+                    ? null
+                    : byProject.values
+                        .fold<double>(0, (a, d) => a + state.rounding.hoursFor(d)),
+                rounding: state.rounding,
+              ),
             ),
             if (byProject.isNotEmpty) ...[
               const SectionLabel('Today by project', icon: Icons.pie_chart_outline),
@@ -206,55 +213,15 @@ class _TrackScreenState extends State<TrackScreen> {
                       children: [
                         for (final e in byProject.entries)
                           _ProjectRow(
+                            key: ValueKey(e.key),
                             name: e.key,
                             duration: e.value,
                             share: total.inMilliseconds == 0
                                 ? 0
                                 : e.value.inMilliseconds / total.inMilliseconds,
                             hoursText: state.rounding.formatHours(e.value),
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ],
-            if (notes.isNotEmpty) ...[
-              SectionLabel('Notes · ${selected?.name ?? ''}', icon: Icons.sticky_note_2_outlined),
-              FadeSlideIn(
-                index: 4,
-                child: Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        for (final n in notes)
-                          Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 6),
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 8, vertical: 4),
-                                  decoration: BoxDecoration(
-                                    color: scheme.primaryContainer,
-                                    borderRadius: BorderRadius.circular(8),
-                                  ),
-                                  child: Text(
-                                    DateFormat('HH:mm').format(n.timestamp),
-                                    style: TextStyle(
-                                      color: scheme.onPrimaryContainer,
-                                      fontWeight: FontWeight.w700,
-                                      fontSize: 12,
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-                                Expanded(child: Text(n.text)),
-                              ],
-                            ),
+                            notes: state.notesFor(now, e.key),
+                            timeFormat: state.timeFormat,
                           ),
                       ],
                     ),
@@ -276,9 +243,15 @@ class _TrackScreenState extends State<TrackScreen> {
 }
 
 class _TotalCard extends StatelessWidget {
-  const _TotalCard({required this.total});
+  const _TotalCard({
+    required this.total,
+    required this.roundedHours,
+    required this.rounding,
+  });
 
   final Duration total;
+  final double? roundedHours;
+  final RoundingMode rounding;
 
   @override
   Widget build(BuildContext context) {
@@ -320,8 +293,22 @@ class _TotalCard extends StatelessWidget {
           const SizedBox(height: 8),
           FittedBox(
             fit: BoxFit.scaleDown,
-            child: Text(
-              formatDuration(total),
+            child: Text.rich(
+              TextSpan(
+                text: roundedHours == null
+                    ? formatDuration(total)
+                    : rounding.formatHoursValue(roundedHours!),
+                children: [
+                  if (roundedHours != null)
+                    TextSpan(
+                      text: ' h',
+                      style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                            color: fg.withValues(alpha: 0.85),
+                            fontWeight: FontWeight.w400,
+                          ),
+                    ),
+                ],
+              ),
               style: Theme.of(context).textTheme.displayLarge?.copyWith(
                 color: fg,
                 fontWeight: FontWeight.w300,
@@ -396,75 +383,161 @@ class _Stopwatch extends StatelessWidget {
   }
 }
 
-class _ProjectRow extends StatelessWidget {
+class _ProjectRow extends StatefulWidget {
   const _ProjectRow({
+    super.key,
     required this.name,
     required this.duration,
     required this.share,
     required this.hoursText,
+    required this.notes,
+    required this.timeFormat,
   });
 
   final String name;
   final Duration duration;
   final double share;
   final String hoursText;
+  final List<TimedNote> notes;
+  final DateFormat timeFormat;
+
+  @override
+  State<_ProjectRow> createState() => _ProjectRowState();
+}
+
+class _ProjectRowState extends State<_ProjectRow> {
+  bool _expanded = false;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final color = projectColor(name);
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-      child: Row(
-        children: [
-          ProjectAvatar(name: name, color: color),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+    final scheme = theme.colorScheme;
+    final color = projectColor(widget.name);
+    final hasNotes = widget.notes.isNotEmpty;
+    final expanded = _expanded && hasNotes;
+
+    return Column(
+      children: [
+        InkWell(
+          onTap: hasNotes ? () => setState(() => _expanded = !_expanded) : null,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            child: Row(
               children: [
-                Text(name,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.titleMedium
-                        ?.copyWith(fontWeight: FontWeight.w600)),
-                const SizedBox(height: 8),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(4),
-                  child: TweenAnimationBuilder<double>(
-                    tween: Tween(end: share),
-                    duration: const Duration(milliseconds: 500),
-                    curve: Curves.easeOutCubic,
-                    builder: (context, v, _) => LinearProgressIndicator(
-                      value: v,
-                      minHeight: 6,
-                      color: color,
-                      backgroundColor: color.withValues(alpha: 0.15),
-                    ),
+                ProjectAvatar(name: widget.name, color: color),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(widget.name,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.titleMedium
+                                    ?.copyWith(fontWeight: FontWeight.w600)),
+                          ),
+                          if (hasNotes) ...[
+                            const SizedBox(width: 8),
+                            Icon(Icons.sticky_note_2_outlined,
+                                size: 14, color: scheme.onSurfaceVariant),
+                            const SizedBox(width: 2),
+                            Text('${widget.notes.length}',
+                                style: theme.textTheme.labelSmall
+                                    ?.copyWith(color: scheme.onSurfaceVariant)),
+                          ],
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(4),
+                        child: TweenAnimationBuilder<double>(
+                          tween: Tween(end: widget.share),
+                          duration: const Duration(milliseconds: 500),
+                          curve: Curves.easeOutCubic,
+                          builder: (context, v, _) => LinearProgressIndicator(
+                            value: v,
+                            minHeight: 6,
+                            color: color,
+                            backgroundColor: color.withValues(alpha: 0.15),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
+                const SizedBox(width: 14),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text(
+                      formatDuration(widget.duration),
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                    Text(
+                      '${widget.hoursText} h',
+                      style: theme.textTheme.bodySmall
+                          ?.copyWith(color: scheme.onSurfaceVariant),
+                    ),
+                  ],
+                ),
+                if (hasNotes)
+                  AnimatedRotation(
+                    turns: expanded ? 0.5 : 0,
+                    duration: const Duration(milliseconds: 200),
+                    child: Icon(Icons.expand_more, color: scheme.onSurfaceVariant),
+                  ),
               ],
             ),
           ),
-          const SizedBox(width: 14),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Text(
-                formatDuration(duration),
-                style: theme.textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
-              Text(
-                '$hoursText h',
-                style: theme.textTheme.bodySmall
-                    ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-              ),
-            ],
-          ),
-        ],
-      ),
+        ),
+        AnimatedSize(
+          duration: const Duration(milliseconds: 250),
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.topCenter,
+          child: expanded
+              ? Padding(
+                  padding: const EdgeInsets.fromLTRB(70, 0, 16, 10),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      for (final n in widget.notes)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 4),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 8, vertical: 4),
+                                decoration: BoxDecoration(
+                                  color: scheme.primaryContainer,
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Text(
+                                  widget.timeFormat.format(n.timestamp),
+                                  style: TextStyle(
+                                    color: scheme.onPrimaryContainer,
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(child: Text(n.text)),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                )
+              : const SizedBox(width: double.infinity),
+        ),
+      ],
     );
   }
 }

@@ -5,14 +5,9 @@ import 'app_state.dart';
 import 'csv_exporter.dart';
 import 'theme.dart';
 
-String _compact(Duration d) {
-  if (d.inMinutes == 0) return d.inSeconds > 0 ? '<1m' : '';
-  final h = d.inHours;
-  final m = d.inMinutes.remainder(60);
-  return h == 0 ? '${m}m' : '${h}h${m.toString().padLeft(2, '0')}m';
-}
-
 DateTime _dateOnly(DateTime d) => DateTime(d.year, d.month, d.day);
+
+Duration _sum(Iterable<Duration> ds) => ds.fold(Duration.zero, (a, b) => a + b);
 
 /// Month grid of daily totals; tapping a day shows its per-project bar graph.
 class CalendarSection extends StatefulWidget {
@@ -78,8 +73,12 @@ class _CalendarSectionState extends State<CalendarSection> {
     final scheme = theme.colorScheme;
     final l10n = MaterialLocalizations.of(context);
     final totals = state.monthTotals(_month, now);
-    final monthTotal = totals.values.fold(Duration.zero, (a, b) => a + b);
-    final maxMs = totals.values.fold(0, (a, d) => d.inMilliseconds > a ? d.inMilliseconds : a);
+    final monthDurations = totals.values.expand((m) => m.values);
+    final monthRaw = _sum(monthDurations);
+    final maxMs = totals.values.fold(0, (a, m) {
+      final ms = _sum(m.values).inMilliseconds;
+      return ms > a ? ms : a;
+    });
 
     final firstDow = l10n.firstDayOfWeekIndex; // 0 = Sunday
     final daysInMonth = DateTime(_month.year, _month.month + 1, 0).day;
@@ -107,9 +106,9 @@ class _CalendarSectionState extends State<CalendarSection> {
                         ?.copyWith(fontWeight: FontWeight.w700),
                   ),
                   Text(
-                    monthTotal == Duration.zero
+                    monthRaw == Duration.zero
                         ? 'Nothing tracked'
-                        : '${formatDuration(monthTotal)} this month',
+                        : '${formatTotal(monthDurations, state.rounding)} this month',
                     style: theme.textTheme.bodySmall
                         ?.copyWith(color: scheme.onSurfaceVariant),
                   ),
@@ -165,7 +164,7 @@ class _CalendarSectionState extends State<CalendarSection> {
     BuildContext context,
     int day,
     int daysInMonth,
-    Map<int, Duration> totals,
+    Map<int, Map<String, Duration>> totals,
     int maxMs,
     DateTime today,
   ) {
@@ -175,10 +174,12 @@ class _CalendarSectionState extends State<CalendarSection> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final date = DateTime(_month.year, _month.month, day);
-    final total = totals[day] ?? Duration.zero;
+    final perProject = totals[day]?.values ?? const <Duration>[];
+    final total = _sum(perProject);
     final isToday = date == today;
     final intensity = maxMs == 0 ? 0.0 : total.inMilliseconds / maxMs;
-    final label = _compact(total);
+    final label =
+        total.inSeconds == 0 ? '' : formatTotal(perProject, state.rounding);
 
     return AspectRatio(
       aspectRatio: 0.8,
@@ -236,7 +237,7 @@ class _CalendarSectionState extends State<CalendarSection> {
     final totals = state.projectTotalsFor(day, now);
     final sorted = totals.entries.toList()
       ..sort((a, b) => b.value.compareTo(a.value));
-    final dayTotal = totals.values.fold(Duration.zero, (a, b) => a + b);
+    final dayTotal = _sum(totals.values);
     final maxMs = sorted.isEmpty ? 0 : sorted.first.value.inMilliseconds;
     final isFutureNext = !day.isBefore(_dateOnly(now));
 
@@ -262,7 +263,7 @@ class _CalendarSectionState extends State<CalendarSection> {
                   Text(
                     dayTotal == Duration.zero
                         ? 'Nothing tracked'
-                        : '${formatDuration(dayTotal)} total',
+                        : '${formatTotal(totals.values, state.rounding)} total',
                     style: theme.textTheme.bodySmall
                         ?.copyWith(color: scheme.onSurfaceVariant),
                   ),

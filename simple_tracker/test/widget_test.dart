@@ -67,6 +67,23 @@ void main() {
     expect(find.byTooltip('Back to month'), findsOneWidget);
   });
 
+  testWidgets('tapping a project row reveals its timestamped notes', (tester) async {
+    final state = AppState(await SharedPreferences.getInstance());
+    state.addProject('Alpha');
+    state.start();
+    state.stop(note: 'wrote the report');
+    await tester.pumpWidget(TimeTrackerApp(state: state));
+
+    expect(find.text('wrote the report'), findsNothing);
+    await tester.scrollUntilVisible(find.byIcon(Icons.expand_more), 200,
+        scrollable: find.byType(Scrollable).first);
+    await tester.drag(find.byType(ListView).first, const Offset(0, 150));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.expand_more));
+    await tester.pumpAndSettle();
+    expect(find.text('wrote the report'), findsOneWidget);
+  });
+
   testWidgets('shows the three tabs', (tester) async {
     final state = AppState(await SharedPreferences.getInstance());
     await tester.pumpWidget(TimeTrackerApp(state: state));

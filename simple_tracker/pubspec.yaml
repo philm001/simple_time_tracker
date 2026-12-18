@@ -39,6 +39,7 @@ dependencies:
   path_provider: ^2.1.7
   file_selector: ^1.1.0
   intl: ^0.20.3
+  flutter_email_sender: ^11.2.0
 
 dev_dependencies:
   flutter_test:
